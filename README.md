@@ -43,7 +43,7 @@ Start Command: npm start
 ### 쿵쿵따 단어 데이터
 
 - 국립국어원 [한국어기초사전 전체 내려받기](https://krdict.korean.go.kr/download/downloadPopup)에서 제공한 2026-11-19 JSON 자료를 사용합니다. 한글 3·4음절 명사 표제어를 추리고 별도 뜻풀이 파일에 표제어별 뜻풀이 한 항목을 보관합니다. 예문·번역은 포함하지 않습니다.
-- 국립국어원 [표준국어대사전](https://stdict.korean.go.kr/)의 [2019년 공개 자료 사본](https://github.com/spellcheck-ko/korean-dict-nikl-stdict/tree/3bac283568a6a2ef5e2645a752fd011de56893a2)에서 전문 분야 표시가 없는 일반어 명사를 추가했습니다. 별도로 검토한 일상어와 캐릭터 이름 예외는 `scripts/word-chain-supplement.txt`에 구분했습니다. 사전 전체가 아닌 게임용 목록입니다.
+- 국립국어원 [표준국어대사전](https://stdict.korean.go.kr/)의 [2019년 공개 자료 사본](https://github.com/spellcheck-ko/korean-dict-nikl-stdict/tree/3bac283568a6a2ef5e2645a752fd011de56893a2)에서 전문 분야 표시가 없거나 체육·음악 분야인 일반어 명사를 추가했습니다. 뜻이 여럿이면 전문 분야 표시가 없는 뜻을 우선합니다. 별도로 검토한 일상어와 캐릭터 이름 예외는 `scripts/word-chain-supplement.txt`에 구분했습니다. 사전 전체가 아닌 게임용 목록입니다.
 - 가공한 사전 데이터(`word-chain-lexicon.js`, `word-chain-definitions.json`)의 저작자 표시는 국립국어원이며, [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)을 적용합니다. 변경 사항은 필터링, 뜻풀이 선택, 표기 정규화, 중복 제거, 추가 목록 병합입니다. 별도 검토한 설명은 게임 설명으로 표시합니다.
 - 갱신: `pwsh -File scripts/extract-word-chain-stdict.ps1 <표준국어대사전 XML 폴더> <출력.jsonl>`로 일반 명사와 뜻을 추출한 뒤 `node scripts/build-word-chain-lexicon.js <한국어기초사전-JSON.zip> <출력.jsonl>`를 실행합니다(시스템 `tar` 필요).
 

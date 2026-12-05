@@ -228,6 +228,7 @@ function publicState(room) {
     countdownUntil: room.countdownUntil,
     endsAt: room.endsAt,
     gameMode: cleanGameMode(room.gameMode),
+    lastInitialResult: room.started && room.gameMode === "initial" ? room.lastInitialResult || null : null,
     wordLength: room.wordLength,
     chain: room.chain ? {
       moves: room.chain.moves.slice(-30),
@@ -272,11 +273,15 @@ function broadcastState(room) {
   broadcast(room, { type: "state", state: publicState(room) });
 }
 
-function broadcastSystem(room, text) {
+function appendSystemMessage(room, text) {
   const message = { id: makePlayerId(), name: "알림", text, at: Date.now(), system: true };
   room.chat.push(message);
   room.chat = room.chat.slice(-30);
-  broadcast(room, { type: "chat", message });
+  return message;
+}
+
+function broadcastSystem(room, text) {
+  broadcast(room, { type: "chat", message: appendSystemMessage(room, text) });
 }
 
 function closeRoom(room, reason) {
@@ -1028,6 +1033,7 @@ function resetInitialHint(room, startedAt = Date.now()) {
   if (room.initialHintTimer) clearTimeout(room.initialHintTimer);
   if (room.initialLetterHintTimer) clearTimeout(room.initialLetterHintTimer);
   room.initialQuestionStartedAt = startedAt;
+  room.initialQuestionId = (room.initialQuestionId || 0) + 1;
   room.initialHintIndex = Math.random() < 0.5 ? 0 : 1;
   room.initialHintTimer = null;
   room.initialLetterHintTimer = null;
@@ -1061,12 +1067,16 @@ function advanceInitialQuestion(room, winnerName = "") {
   if (!room.started || cleanGameMode(room.gameMode) !== "initial" || !room.answer) return null;
   const previousAnswer = room.answer;
   const guessedWord = previousAnswer.word;
+  room.lastInitialResult = { word: guessedWord, winnerName };
+  appendSystemMessage(room, winnerName
+    ? `${winnerName}님의 정답입니다. 정답은 ${guessedWord}입니다.`
+    : `정답자가 없습니다. 정답은 ${guessedWord}입니다.`);
   room.answer = pickInitialAnswer(room.previousWord);
   room.previousWord = room.answer.word;
   resetInitialHint(room, Date.now());
   scheduleInitialHint(room);
   scheduleInitialQuestionTimeout(room);
-  broadcast(room, {
+  const message = {
     type: "initialQuestion",
     answer: roomQuestion(room),
     winnerName,
@@ -1074,8 +1084,9 @@ function advanceInitialQuestion(room, winnerName = "") {
     noWinner: !winnerName,
     previousAnswer: { word: guessedWord },
     state: publicState(room)
-  });
-  return room.answer;
+  };
+  broadcast(room, message);
+  return message;
 }
 
 function scheduleInitialQuestionTimeout(room) {
@@ -1097,6 +1108,7 @@ function scheduleInitialQuestionTimeout(room) {
 function publicInitialQuestion(answer, room = null) {
   return {
     word: "",
+    questionId: room?.initialQuestionId,
     jamo: Array(answer?.jamo?.length || 5).fill(""),
     initials: getInitialsFromWord(answer?.word),
     hint: currentInitialHint(room)
@@ -1274,6 +1286,7 @@ async function handleApi(req, res, pathname) {
       const everyoneReady = [...room.players.values()].every((player) => player.ready || player.id === room.hostId);
       if (!everyoneReady) throw new Error("아직 준비하지 않은 사람이 있어요");
       room.gameMode = cleanGameMode(body.gameMode);
+      room.lastInitialResult = null;
       room.wordLength = Number(body.wordLength) === 6 ? 6 : 5;
       const chainLength = wordChain.modeLength(room.gameMode);
       const opening = chainLength ? wordChain.starter(chainLength) : "";
@@ -1402,6 +1415,10 @@ async function handleApi(req, res, pathname) {
       if (cleanGameMode(room.gameMode) !== "initial") throw new Error("초성 모드가 아닙니다");
       if (!room.started) throw new Error("아직 시작하지 않았어요");
       if (player.leftRound || player.result) throw new Error("이미 이번 라운드에서 나갔어요");
+      if (body.questionId != null && body.questionId !== room.initialQuestionId) {
+        sendJson(res, 200, { ok: true, awarded: false, message: "이미 다음 문제로 넘어갔어요" });
+        return;
+      }
       const candidates = Array.isArray(body.words) ? body.words : [body.word];
       const words = candidates
         .map((word) => String(word || "").trim().slice(0, 20))
@@ -1414,8 +1431,8 @@ async function handleApi(req, res, pathname) {
       player.score = (player.score || 0) + 1;
       player.tries = player.score;
       player.lastActive = Date.now();
-      advanceInitialQuestion(room, player.name);
-      sendJson(res, 200, { ok: true, awarded: true, score: player.score, answer: roomQuestion(room), state: publicState(room) });
+      const next = advanceInitialQuestion(room, player.name);
+      sendJson(res, 200, { ok: true, awarded: true, score: player.score, ...next });
       return;
     }
 
@@ -1448,7 +1465,8 @@ function handleEvents(req, res, url) {
     res.writeHead(200, {
       ...securityHeaders,
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
       Connection: "keep-alive"
     });
     res.playerId = player.id;

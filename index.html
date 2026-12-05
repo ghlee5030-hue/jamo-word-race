@@ -1490,6 +1490,7 @@
     body.playing.initial-playing .stage { align-self: start; padding-top: 18px; }
     body.playing.initial-playing .rooms-section { display: none; }
     .initial-scoreboard-title { text-align: left; }
+    .initial-last-result { margin: 0 0 8px; color: var(--ink); font-weight: 700; overflow-wrap: anywhere; }
     .dialog { background: var(--panel); border-color: var(--ink); box-shadow: 0 12px 28px var(--sheet-shadow), 0 4px 0 var(--ink); }
     .panel { background: var(--overlay); }
     .toast { min-height: 32px; padding: 5px 12px; background: var(--moss); }
@@ -1626,6 +1627,7 @@
           <div class="initial-hint-text" id="initialHintText" hidden></div>
         </div>
       </div>
+      <p class="initial-last-result" id="initialLastResult" role="status" hidden></p>
       <div class="initial-scoreboard" id="initialScoreboard" hidden>
         <div class="initial-scoreboard-title">현재 순위</div>
         <div class="initial-score-list" id="initialScoreList"></div>
@@ -1746,7 +1748,7 @@
 
   <div class="countdown" id="countdownOverlay" hidden>3</div>
 
-  <script src="./word-chain-lexicon.js?v=5"></script>
+  <script src="./word-chain-lexicon.js?v=6"></script>
   <script src="./word-chain.js?v=5"></script>
   <script async type="text/javascript" src="https://t1.kakaocdn.net/kas/static/ba.min.js"></script>
   <script>
@@ -2445,6 +2447,7 @@
     const initialClueText = document.getElementById("initialClueText");
     const initialHintText = document.getElementById("initialHintText");
     const initialScoreboard = document.getElementById("initialScoreboard");
+    const initialLastResult = document.getElementById("initialLastResult");
     const initialScoreList = document.getElementById("initialScoreList");
     const initialGuessBox = document.getElementById("initialGuessBox");
     const initialGuessInput = document.getElementById("initialGuessInput");
@@ -2645,6 +2648,11 @@
     function renderInitialScoreboard() {
       const show = roomState.joined && roomState.started && state.gameMode === "initial" && roomState.players.length > 0;
       initialScoreboard.hidden = !show;
+      const result = show ? roomState.lastInitialResult
+        : !roomState.joined && state.soloStarted && state.gameMode === "initial" ? state.soloInitialResult : null;
+      const caption = result ? `직전 정답: ${result.word} · ${result.winnerName ? result.winnerName + " +1점" : result.points || "정답자 없음"}` : "";
+      if (initialLastResult.textContent !== caption) initialLastResult.textContent = caption;
+      initialLastResult.hidden = !caption;
       if (!show) {
         initialScoreList.innerHTML = "";
         return;
@@ -3182,16 +3190,7 @@
       };
       const revealSoloAnswer = () => {
         if (!isCurrentSoloInitialQuestion()) return;
-        state.done = true;
-        showToast(`정답자가 없습니다. 정답은 ${answerWord}입니다.`);
-        window.setTimeout(() => {
-          if (roomState.joined || state.gameMode !== "initial" || !state.soloStarted || state.answer?.word !== answerWord) return;
-          if (state.soloEndsAt && Date.now() >= state.soloEndsAt) {
-            finishSoloInitialRound();
-            return;
-          }
-          reset(null, { silent: true });
-        }, 1200);
+        advanceSoloInitialQuestion(answerWord, false);
       };
       state.initialHintTimer = window.setTimeout(() => revealSoloHint(false), INITIAL_DESCRIPTION_HINT_MS);
       state.initialLetterHintTimer = window.setTimeout(() => revealSoloHint(true), INITIAL_LETTER_HINT_MS);
@@ -3481,7 +3480,7 @@
     }
 
     function reset(answerOverride = null, options = {}) {
-      if (isAnswer(answerOverride)) setWordLength(answerOverride.jamo.length);
+      if (isAnswer(answerOverride) && state.gameMode !== "initial") setWordLength(answerOverride.jamo.length);
       state.answer = isAnswer(answerOverride)
         ? answerOverride
         : (state.gameMode === "initial" ? pickInitialAnswer(state.answer?.word) : pickAnswer(state.answer?.word));
@@ -3497,8 +3496,10 @@
       state.keyRanks.clear();
       state.multiTap = { key: "", row: -1, col: -1, index: 0, at: 0 };
       state.vowelTap = { seq: "", row: -1, col: -1, at: 0 };
-      makeBoard();
-      makeKeyboard();
+      if (state.gameMode !== "initial") {
+        makeBoard();
+        makeKeyboard();
+      }
       initialGuessInput.value = "";
       updateGameInputMode();
       updateGuideText();
@@ -3526,6 +3527,7 @@
       if (!roomState.joined) state.soloStarted = false;
       state.soloEndsAt = 0;
       state.soloInitialScore = 0;
+      state.soloInitialResult = null;
       state.row = 0;
       state.col = 0;
       state.done = true;
@@ -3555,6 +3557,7 @@
       }
       state.soloStarted = true;
       state.soloInitialScore = 0;
+      state.soloInitialResult = null;
       state.soloEndsAt = state.gameMode === "initial" ? Date.now() + SOLO_INITIAL_ROUND_MS : 0;
       state.done = false;
       setPlayingMode(state.gameMode === "initial");
@@ -3797,22 +3800,18 @@
           const word = chainRules.validate(draft, length, previous, chain.used);
           chain.moves.push({ word, name: state.nickname, playerId: "solo" });
           chain.used.add(word);
-          chain.turnId = "computer";
-          chain.endsAt = 0;
-          renderChain();
-          window.setTimeout(() => {
-            if (soloChain !== chain) return;
-            const reply = chainRules.computer(length, word, chain.used);
-            if (!reply) {
-              finishSoloChain(true, "컴퓨터가 단어를 잇지 못했어요.");
-              return;
-            }
-            chain.moves.push({ word: reply, name: "컴퓨터" });
-            chain.used.add(reply);
-            chain.turnId = "solo";
-            chain.endsAt = Date.now() + chainRules.TURN_MS;
+          const reply = chainRules.computer(length, word, chain.used);
+          if (!reply) {
+            chainInput.value = "";
+            chainMessage.textContent = "";
             renderChain();
-          }, 420);
+            finishSoloChain(true, "컴퓨터가 단어를 잇지 못했어요.");
+            return;
+          }
+          chain.moves.push({ word: reply, name: "컴퓨터" });
+          chain.used.add(reply);
+          chain.endsAt = Date.now() + chainRules.TURN_MS;
+          renderChain();
         }
         if (chainInput.value === draft) chainInput.value = "";
         chainMessage.textContent = "";
@@ -3898,16 +3897,20 @@
       }
 
       const guessKey = guess.join("");
+      const guesses = state.guesses;
       state.checking = true;
-      showToast("표제어 확인 중...");
-      let matchedWords = null;
+      const localMatch = encyclopedia.get(guessKey);
+      if (!localMatch) showToast("표제어 확인 중...");
+      let matchedWords;
       try {
-        matchedWords = await findEncyclopediaEntry(guess);
+        matchedWords = localMatch || await findEncyclopediaEntry(guess);
       } catch {
-        matchedWords = null;
+        if (state.guesses === guesses && !state.done) rejectRow("사전 연결이 지연됐어요. 다시 입력해 주세요.");
+        return;
       } finally {
-        state.checking = false;
+        if (state.guesses === guesses) state.checking = false;
       }
+      if (state.guesses !== guesses || state.done) return;
       if (!matchedWords) {
         rejectRow("사전 표제어만 입력할 수 있어요");
         return;
@@ -3918,13 +3921,14 @@
         return;
       }
 
+      if (!localMatch) toast.classList.remove("show");
       const result = scoreGuess(guess, state.answer.jamo);
       reveal(guess, result);
       state.guesses.push({ guess, result, word: matchedWords[0] });
 
-      if (guess.join("") === state.answer.jamo.join("")) {
+      if (guessKey === state.answer.jamo.join("")) {
         state.done = true;
-        window.setTimeout(() => openResult(true), 650);
+        openResult(true);
         return;
       }
 
@@ -3935,7 +3939,7 @@
 
       if (state.row >= MAX_GUESSES) {
         state.done = true;
-        window.setTimeout(() => openResult(false), 650);
+        openResult(false);
       }
     }
 
@@ -3969,13 +3973,11 @@
         absent: ["\u00d7", "정답에 없음"]
       };
       tilesInRow().forEach((tile, index) => {
-        window.setTimeout(() => {
-          const status = result[index];
-          tile.classList.add(status);
-          tile.dataset.feedback = feedback[status][0];
-          tile.title = `${guess[index]}: ${feedback[status][1]}`;
-          setKeyStatus(guess[index], status);
-        }, index * 115);
+        const status = result[index];
+        tile.classList.add(status);
+        tile.dataset.feedback = feedback[status][0];
+        tile.title = `${guess[index]}: ${feedback[status][1]}`;
+        setKeyStatus(guess[index], status);
       });
     }
 
@@ -4504,6 +4506,7 @@
       roomState.started = data.started;
       roomState.endsAt = data.endsAt || 0;
       roomState.players = data.players || [];
+      if ("lastInitialResult" in data) roomState.lastInitialResult = data.lastInitialResult;
       const nextGameMode = data.gameMode ? normalizeGameMode(data.gameMode) : state.gameMode;
       const gameModeChanged = state.gameMode !== nextGameMode;
       if (data.gameMode) setGameMode(nextGameMode);
@@ -4627,41 +4630,38 @@
       }
     }
 
+    function advanceSoloInitialQuestion(word, awarded) {
+      if (awarded) state.soloInitialScore += 1;
+      state.soloInitialResult = { word, points: awarded ? "+1점" : "시간 초과" };
+      reset(null, { silent: true });
+    }
+
     async function sendInitialGuess(words) {
       if (!roomState.joined || !roomState.started) {
         if (state.done) return;
         const guess = String(Array.isArray(words) ? words[0] : words || "").trim();
         if (!guess) return;
         if (guess === state.answer.word) {
-          state.done = true;
-          state.soloInitialScore += 1;
-          clearInitialHintTimer();
-          showToast(`정답입니다. 정답은 ${guess}입니다. +1점`);
-          window.setTimeout(() => {
-            if (roomState.joined || state.gameMode !== "initial" || !state.soloStarted) return;
-            if (state.soloEndsAt && Date.now() >= state.soloEndsAt) {
-              finishSoloInitialRound();
-              return;
-            }
-            reset(null, { silent: true });
-          }, 900);
+          advanceSoloInitialQuestion(guess, true);
         } else {
           showToast("정답이 아니에요");
         }
         return;
       }
       const candidates = Array.isArray(words) ? words : [words];
-      const label = candidates[0] || "정답";
+      const { room, playerId } = roomState;
+      const questionId = state.answer?.questionId;
       try {
         const data = await apiPost("/api/initial-guess", {
-          room: roomState.room,
-          playerId: roomState.playerId,
+          room,
+          playerId,
+          questionId,
           words: candidates
         });
+        if (roomState.room !== room || roomState.playerId !== playerId || !roomState.started || roomState.sittingOut) return;
         if (data.awarded) {
-          state.done = true;
-          showToast(`${label} 정답! +1점`);
-        } else {
+          handleInitialQuestion(data);
+        } else if (questionId === state.answer?.questionId) {
           rejectRow(data.message || "이미 다른 사람이 맞혔어요");
         }
       } catch (error) {
@@ -4719,15 +4719,16 @@
     }
 
     function handleInitialQuestion(message) {
+      if (roomState.sittingOut || !message.answer) return;
+      if (message.answer.questionId <= state.answer?.questionId) return;
       updateRoomView(message.state);
       if (message.guessedWord) {
         const notice = message.winnerName
           ? `${message.winnerName}님의 정답입니다. 정답은 ${message.guessedWord}입니다.`
           : `정답자가 없습니다. 정답은 ${message.guessedWord}입니다.`;
-        addChatMessage({ id: `answer-${Date.now()}`, name: "알림", text: notice, at: Date.now() });
         showToast(notice);
       }
-      reset(message.answer);
+      reset(message.answer, { silent: true });
       setPlayingMode(true);
       resultPanel.hidden = true;
       countdownOverlay.hidden = true;
@@ -4735,6 +4736,7 @@
     }
 
     function handleInitialHint(message) {
+      if (message.answer?.questionId !== state.answer?.questionId) return;
       updateRoomView(message.state);
       if (message.answer?.hint) {
         state.answer = message.answer;
@@ -4745,8 +4747,8 @@
     }
 
     function startRoundTimer() {
-      if (roomState.roundTimer) window.clearInterval(roomState.roundTimer);
       updateRoundClock();
+      if (roomState.roundTimer) return;
       roomState.roundTimer = window.setInterval(() => {
         if (!roomState.started || !roomState.endsAt) {
           window.clearInterval(roomState.roundTimer);
@@ -4758,8 +4760,11 @@
           window.clearInterval(roomState.roundTimer);
           roomState.roundTimer = null;
           handleLocalTimeout();
+          return;
         }
-        updateRoomView({ hostId: roomState.hostId, started: roomState.started, endsAt: roomState.endsAt, players: roomState.players });
+        updateRoundClock();
+        const timer = roomStatus.querySelector(".round-timer");
+        if (timer) timer.textContent = ` · ${formatTimeLeft(roomState.endsAt)}`;
       }, 500);
     }
 
@@ -5156,64 +5161,40 @@
     }
 
     async function findEncyclopediaEntry(jamo) {
-      const key = jamo.join("");
-      const localMatch = encyclopedia.get(key);
-      if (localMatch) return localMatch;
-
       const candidates = jamoToWordCandidates(jamo);
       if (!candidates.length) return null;
 
-      try {
-        const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 4500);
-        const params = new URLSearchParams({
-          action: "query",
-          format: "json",
-          formatversion: "2",
-          origin: "*",
-          redirects: "1",
-          titles: candidates.join("|")
-        });
-        const response = await fetch(`https://ko.wikipedia.org/w/api.php?${params.toString()}`, {
-          signal: controller.signal
-        });
-        if (!response.ok) {
-          window.clearTimeout(timeout);
-          return null;
-        }
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 2500);
+      const params = new URLSearchParams({
+        action: "query",
+        format: "json",
+        formatversion: "2",
+        origin: "*",
+        redirects: "1",
+        titles: candidates.join("|")
+      });
+      const notFound = Symbol("not found");
+      async function lookup(host) {
+        const response = await fetch(`https://${host}/w/api.php?${params}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("Dictionary unavailable");
         const data = await response.json();
-        const pages = data.query?.pages || [];
-        const found = pages
-          .filter((page) => !page.missing)
-          .map((page) => page.title)
-          .filter((title) => candidates.includes(title));
-        if (found.length) {
-          window.clearTimeout(timeout);
-          return found;
-        }
-
-        const wiktionaryParams = new URLSearchParams({
-          action: "query",
-          format: "json",
-          formatversion: "2",
-          origin: "*",
-          redirects: "1",
-          titles: candidates.join("|")
-        });
-        const wiktionaryResponse = await fetch(`https://ko.wiktionary.org/w/api.php?${wiktionaryParams.toString()}`, {
-          signal: controller.signal
-        });
+        const pages = data.query?.pages;
+        if (!Array.isArray(pages)) throw new Error("Dictionary response unavailable");
+        const found = pages.filter((page) => !page.missing && candidates.includes(page.title)).map((page) => page.title);
+        if (!found.length) throw notFound;
+        return found;
+      }
+      try {
+        const found = await Promise.any([lookup("ko.wikipedia.org"), lookup("ko.wiktionary.org")]);
+        encyclopedia.set(jamo.join(""), found);
+        return found;
+      } catch (error) {
+        if (error.errors.every((reason) => reason === notFound)) return null;
+        throw error;
+      } finally {
         window.clearTimeout(timeout);
-        if (!wiktionaryResponse.ok) return null;
-        const wiktionaryData = await wiktionaryResponse.json();
-        const wiktionaryPages = wiktionaryData.query?.pages || [];
-        const wiktionaryFound = wiktionaryPages
-          .filter((page) => !page.missing)
-          .map((page) => page.title)
-          .filter((title) => candidates.includes(title));
-        return wiktionaryFound.length ? wiktionaryFound : null;
-      } catch {
-        return null;
+        controller.abort();
       }
     }
 

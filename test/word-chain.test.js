@@ -66,7 +66,7 @@ test("accepts reported three-syllable words after the matching final syllable", 
 });
 
 test("every generated headword is distinct and accepted in its own mode", () => {
-  for (const [length, minimum] of [[3, 10000], [4, 2700]]) {
+  for (const [length, minimum] of [[3, 42798], [4, 22407]]) {
     const { common, other } = lexicon[length];
     const words = `${common} ${other}`.trim().split(/\s+/);
     assert.equal(new Set(words).size, words.length);
