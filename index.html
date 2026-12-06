@@ -657,16 +657,28 @@
     }
 
     @media (max-width: 760px) {
-      .ad-slot,
-      .adsbygoogle,
-      .kakao_ad_area {
+      .app {
+        grid-template-columns: minmax(0, 1fr);
+      }
+
+      .ad-slot {
+        width: 320px;
+        justify-self: center;
+        margin-inline: 0;
+      }
+
+      .ad-slot .google-ad {
         display: none !important;
-        width: 0 !important;
-        height: 0 !important;
-        min-height: 0 !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        overflow: hidden !important;
+      }
+
+      .ad-slot:not(:has(iframe)) > span {
+        display: none;
+      }
+    }
+
+    @media (max-width: 319.98px) {
+      .ad-slot {
+        display: none;
       }
     }
 
