@@ -15,15 +15,8 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="무료 플래시게임 - 단어&초성게임">
   <meta name="twitter:description" content="설치 없이 바로 즐기는 초성게임, 단어게임, 한글 웹게임.">
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-4QJG53RPVR"></script>
-  <script>
-    window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
-    gtag("js", new Date());
-    gtag("config", "G-4QJG53RPVR");
-  </script>
-  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8960749854738466"
-    crossorigin="anonymous"></script>
+  <meta name="referrer" content="no-referrer">
+  <script src="./privacy.js"></script>
   <style>
     :root {
       color-scheme: light;
@@ -629,6 +622,10 @@
       display: none;
     }
 
+    [data-policy-links] { display:flex; justify-content:center; align-items:center; flex-wrap:wrap; gap:4px 12px; margin:8px auto 0; }
+    [data-policy-links] button { font:14px/1.4 system-ui,sans-serif; background:none; color:#215951; padding:6px 0; border:0; box-shadow:none; text-decoration:underline; text-underline-offset:3px; }
+    [data-policy-links] button:first-child { font-weight:bold; }
+    .ad-slot[hidden],body.playing [data-policy-links],body.solo-playing [data-policy-links] { display:none; }
     .ad-slot {
       display: grid;
       justify-items: center;
@@ -1595,7 +1592,7 @@
         <div class="chat-box" id="chatBox" hidden>
           <div class="chat-log" id="chatLog"></div>
           <div class="chat-form">
-            <input class="chat-input" id="chatInput" maxlength="120" placeholder="시작 전 채팅">
+            <input class="chat-input" id="chatInput" maxlength="120" autocomplete="off" placeholder="연락처 등 개인정보는 빼고 채팅">
             <button class="mini-button" id="chatSendButton">전송</button>
           </div>
         </div>
@@ -1667,7 +1664,8 @@
       </div>
       <section class="keyboard" id="keyboard" aria-label="화면 키보드"></section>
     </div>
-    <div class="ad-slot" aria-label="advertisement">
+    <footer data-policy-links aria-label="정보 및 이용 안내"></footer>
+    <div class="ad-slot" hidden aria-label="advertisement">
       <span>&#44305;&#44256;</span>
       <ins class="adsbygoogle google-ad"
         data-ad-client="ca-pub-8960749854738466"
@@ -1709,6 +1707,7 @@
         <button class="primary" id="closeHelpButton">시작하기</button>
         <button class="secondary" id="sparkButton">반짝 채집 열기</button>
       </div>
+      <div data-policy-links></div>
       <p><small>쿵쿵따 단어 자료: 국립국어원 <a href="https://krdict.korean.go.kr/">한국어기초사전</a>·<a href="https://stdict.korean.go.kr/">표준국어대사전</a> 가공본 (<a href="https://creativecommons.org/licenses/by-sa/2.0/kr/">CC BY-SA 2.0 KR</a>)</small></p>
     </div>
   </section>
@@ -1727,11 +1726,12 @@
   <section class="panel" id="profilePanel" hidden>
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="profileTitle">
       <h2 id="profileTitle">닉네임 입력</h2>
-      <p>이름별로 승패, 연승, 승률이 이 브라우저에 기록됩니다.</p>
+      <p>전적은 이 브라우저에 저장돼요. 방장 닉네임은 공개 목록에, 채팅은 나중에 들어온 참가자에게도 보여요. 실명 대신 별명을 써 주세요.</p>
       <div class="name-form">
-        <input id="nameInput" maxlength="14" placeholder="닉네임">
+        <input id="nameInput" maxlength="14" autocomplete="off" placeholder="닉네임">
         <button class="primary" id="saveNameButton">저장</button>
       </div>
+      <div data-policy-links></div>
     </div>
   </section>
 
@@ -1762,10 +1762,6 @@
 
   <script src="./word-chain-lexicon.js?v=6"></script>
   <script src="./word-chain.js?v=5"></script>
-  <script async type="text/javascript" src="https://t1.kakaocdn.net/kas/static/ba.min.js"></script>
-  <script>
-    (adsbygoogle = window.adsbygoogle || []).push({});
-  </script>
   <script>
     const ANSWERS_5 = [
       { word: "가게", jamo: ["ㄱ", "ㅏ", "ㄱ", "ㅓ", "ㅣ"] },
@@ -2534,6 +2530,54 @@
     const ROOM_SESSION_KEY = "jamo-word-game-room-session";
     const CLIENT_ID_KEY = "jamo-word-game-client-id";
     const KEYBOARD_LAYOUT_KEY = "jamo-word-game-keyboard-layout";
+    // Session credentials from older releases are no longer used for reconnects.
+    try {
+      localStorage.removeItem(CLIENT_ID_KEY);
+      localStorage.removeItem(ROOM_SESSION_KEY);
+    } catch {}
+    const privacy = installGamePrivacy({
+      name:"단어배틀", colors:["#115d50","#e4f6ee"], host:"단어배틀 웹 서버",
+      key:"jamo-word-game-choices-v1", keys:[STORAGE_KEY, STATS_KEY, KEYBOARD_LAYOUT_KEY, CLIENT_ID_KEY, ROOM_SESSION_KEY],
+      summary:"계정 없이 플레이할 수 있습니다. 대전 참가 시 닉네임과 경기 정보가 다른 이용자에게 보입니다.",
+      local:"닉네임별 전적, 1대1 상대 닉네임과 승패, 키보드 방식을 저장합니다.",
+      online:true, busy:()=>roomState.joined,
+      network:`<h3>대기방과 대전</h3>
+        <p>방 운영·재접속·판정을 위해 방 코드, 세션 쿠키, 참가자 식별값, 별명, 제출 단어, 점수와 전적을 처리합니다. 세션 쿠키는 브라우저 세션 동안 쓰며 차단 시 대전이 제한됩니다. 방장 닉네임과 방 코드는 공개 목록에, 닉네임과 경기 결과는 방에 표시됩니다. 상대 기기에도 맞대결 기록이 남을 수 있습니다.</p>
+        <p>대기실 채팅과 알림은 작성자·시각과 함께 최근 30개까지 약 30분 이내로 서버 메모리에 두며 나중에 들어온 참가자에게도 보입니다. 방 종료 또는 서버 재시작 시 방 정보와 채팅을 삭제합니다. 대기 중 연결이 끊긴 참가자는 약 10분 후 정리합니다.</p>
+        <h3>요청 제한</h3><p>과도한 접속과 방 생성을 막기 위해 IP 주소를 임시 식별값으로 변환합니다. 게임 서버는 제한용 값을 메모리에 약 1~11분, 방 생성 제한용 값은 해당 방이 닫힐 때까지 보관합니다.</p>`,
+      rules:"실명·연락처를 닉네임이나 채팅에 올리지 마세요. 사칭, 괴롭힘, 도배와 광고를 금지합니다. 방장은 대기실에서 참가자를 내보낼 수 있습니다. 신고 시 방 코드와 발생 시각을 알려 주세요.",
+      services:[
+        { id:"kakao", ad:true, title:"카카오 애드핏 광고", detail:"광고 제공과 품질 개선을 위해 카카오가 쿠키 등 익명화된 인터넷 이용 정보, IP 주소, 기기 정보 및 광고 노출·클릭 정보를 수집·활용할 수 있습니다.", url:"https://info.ds.kakao.com/optout.do?lang=ko", link:"카카오 광고 설정" },
+        { id:"google", ad:true, title:"Google AdSense 광고", detail:"Google 및 광고 파트너가 광고 게재·측정과 맞춤 광고를 위해 쿠키, IP 주소, 방문 페이지, 기기 및 광고 반응 정보를 처리할 수 있습니다.", url:"https://myadcenter.google.com/",link:"Google 광고 설정" },
+        { id:"stats", title:"Google Analytics 방문 통계", detail:"방문과 사용량 파악을 위해 Google이 쿠키, 방문 페이지, 브라우저 및 기기 정보 등을 처리할 수 있습니다.", url:"https://policies.google.com/technologies/partner-sites?hl=ko",link:"Google 정보 처리 안내" },
+        { id:"wiki", title:"외부 사전 조회", detail:"자모 게임에서 내부 사전에 없는 단어 후보만 위키백과와 위키낱말사전에 조회합니다. 조회어와 IP 주소 등이 위키미디어 재단에 전달됩니다. 끄면 내부 사전만 사용합니다.", url:"https://foundation.wikimedia.org/wiki/Policy:Privacy_policy/ko",link:"위키미디어 개인정보 정책" }
+      ]
+    });
+
+    function loadOptionalScript(src, anonymous = false) {
+      const script = document.createElement("script");
+      script.async = true;
+      if (anonymous) script.crossOrigin = "anonymous";
+      script.src = src;
+      document.head.append(script);
+    }
+    const adSlot = document.querySelector(".ad-slot");
+    if (privacy.allowed("kakao")) {
+      adSlot.hidden = false;
+      loadOptionalScript("https://t1.kakaocdn.net/kas/static/ba.min.js");
+    }
+    if (privacy.allowed("google") && matchMedia("(min-width:761px)").matches) {
+      adSlot.hidden = false;
+      loadOptionalScript("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8960749854738466", true);
+      (window.adsbygoogle = window.adsbygoogle || []).push({});
+    } else document.querySelector(".google-ad").remove();
+    if (privacy.allowed("stats")) {
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){window.dataLayer.push(arguments);}
+      gtag("js", new Date());
+      gtag("config", "G-4QJG53RPVR", {page_location:location.origin + location.pathname, allow_google_signals:false, allow_ad_personalization_signals:false});
+      loadOptionalScript("https://www.googletagmanager.com/gtag/js?id=G-4QJG53RPVR");
+    }
     const MAX_GUESSES = 5;
     const DEFAULT_WORD_LENGTH = 5;
     const SOLO_INITIAL_ROUND_MS = 90000;
@@ -3912,10 +3956,10 @@
       const guesses = state.guesses;
       state.checking = true;
       const localMatch = encyclopedia.get(guessKey);
-      if (!localMatch) showToast("표제어 확인 중...");
+      if (!localMatch && privacy.allowed("wiki")) showToast("표제어 확인 중...");
       let matchedWords;
       try {
-        matchedWords = localMatch || await findEncyclopediaEntry(guess);
+        matchedWords = localMatch || (privacy.allowed("wiki") && await findEncyclopediaEntry(guess));
       } catch {
         if (state.guesses === guesses && !state.done) rejectRow("사전 연결이 지연됐어요. 다시 입력해 주세요.");
         return;
@@ -4124,9 +4168,9 @@
 
     function loadAllStats() {
       try {
-        return JSON.parse(localStorage.getItem(STATS_KEY)) || {};
+        return Object.assign(Object.create(null), JSON.parse(localStorage.getItem(STATS_KEY)));
       } catch {
-        return {};
+        return Object.create(null);
       }
     }
 
@@ -4157,7 +4201,7 @@
     function normalizeStats(stats) {
       const base = emptyStats();
       const next = { ...base, ...(stats || {}) };
-      next.versus = stats?.versus || {};
+      next.versus = Object.assign(Object.create(null), stats?.versus);
       next.modes = {
         solo: { ...emptyModeStats(), ...(stats?.modes?.solo || {}) },
         duel: { ...emptyModeStats(), ...(stats?.modes?.duel || {}) },
@@ -4284,38 +4328,6 @@
       return url.toString();
     }
 
-    function getClientId() {
-      let clientId = localStorage.getItem(CLIENT_ID_KEY);
-      if (!clientId) {
-        clientId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        localStorage.setItem(CLIENT_ID_KEY, clientId);
-      }
-      return clientId;
-    }
-
-    function getSavedRoomSession(room) {
-      try {
-        const session = JSON.parse(localStorage.getItem(ROOM_SESSION_KEY)) || {};
-        if (session.room === room && session.name === state.nickname) return session;
-      } catch {
-        return null;
-      }
-      return null;
-    }
-
-    function saveRoomSession() {
-      localStorage.setItem(ROOM_SESSION_KEY, JSON.stringify({
-        room: roomState.room,
-        playerId: roomState.playerId,
-        clientId: getClientId(),
-        name: state.nickname
-      }));
-    }
-
-    function clearRoomSession() {
-      localStorage.removeItem(ROOM_SESSION_KEY);
-    }
-
     async function copyShareLink() {
       const text = `단어&초성게임 같이 해보자!\n${getShareUrl()}`;
       try {
@@ -4370,7 +4382,6 @@
       try {
         const data = await apiPost("/api/room", {
           name: state.nickname,
-          clientId: getClientId(),
           wordLength: Number(wordLengthSelect.value) || 5,
           gameMode: gameModeSelect.value
         });
@@ -4395,12 +4406,9 @@
         return;
       }
       try {
-        const savedSession = getSavedRoomSession(code);
         const data = await apiPost("/api/join", {
           room: code,
-          name: state.nickname,
-          clientId: getClientId(),
-          playerId: savedSession?.playerId || ""
+          name: state.nickname
         });
         enterRoom(data);
         showToast(`${code} 방에 입장했어요`);
@@ -4461,7 +4469,6 @@
       sharedChain = null;
       roomCodeInput.value = data.room;
       availableRooms.innerHTML = "";
-      saveRoomSession();
       connectRoomEvents();
       updateRoomView(data.state);
       history.replaceState(null, "", roomUrl(data.room));
@@ -4602,7 +4609,7 @@
       chatBox.hidden = (roomState.started && !useChatAsInitialGuess) || Boolean(data.countdownUntil);
       chatInput.disabled = chatBox.hidden;
       chatSendButton.disabled = chatBox.hidden;
-      chatInput.placeholder = useChatAsInitialGuess ? "정답 단어를 빠르게 입력하세요" : "시작 전 채팅";
+      chatInput.placeholder = useChatAsInitialGuess ? "정답 단어를 빠르게 입력하세요" : "연락처 등 개인정보는 빼고 채팅";
       chatSendButton.textContent = useChatAsInitialGuess ? "입력" : "전송";
       gameLeaveButton.hidden = !(roomState.joined && roomState.started && !isSittingOut);
       renderInitialScoreboard();
@@ -5015,7 +5022,6 @@
       wordLengthSelect.disabled = false;
       leaveRoomButton.hidden = true;
       gameLeaveButton.hidden = true;
-      clearRoomSession();
       history.replaceState(null, "", getShareUrl());
       reset();
       refreshRoomList();
@@ -5073,6 +5079,7 @@
       row.className = "chat-message";
       row.innerHTML = `<strong>${escapeHtml(message.name)}</strong><span class="chat-time">${formatChatTime(message.at)}</span> ${escapeHtml(message.text)}`;
       chatLog.append(row);
+      while (chatLog.children.length > 30) chatLog.firstElementChild.remove();
       chatLog.scrollTop = chatLog.scrollHeight;
     }
 
@@ -5285,6 +5292,7 @@
     }
 
     document.addEventListener("keydown", (event) => {
+      if (privacy.visible || event.target.closest?.("[data-policy-links]")) return;
       if (event.isComposing || event.target === chainInput || event.target === chainSubmit
         || event.target === chainHintButton || chainHistory.contains(event.target)) return;
       if (event.target === nameInput || event.target === chatInput || event.target === roomCodeInput || event.target === initialGuessInput) return;
@@ -5448,7 +5456,6 @@
     const inviteRoom = new URLSearchParams(window.location.search).get("room");
     if (inviteRoom) {
       roomCodeInput.value = inviteRoom.toUpperCase();
-      if (state.nickname && state.nickname !== "손님") joinRoom(inviteRoom);
     }
   </script>
 </body>

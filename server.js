@@ -17,7 +17,9 @@ const INITIAL_LETTER_HINT_MS = 12000;
 const INITIAL_QUESTION_MS = 20000;
 const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX = 90;
-const READY_IDLE_KICK_MS = 0;
+const DISCONNECTED_TTL_MS = 10 * 60000;
+const CHAT_TTL_MS = 30 * 60000;
+const rateKey = crypto.randomBytes(32);
 const SSE_KEEPALIVE_MS = 15000;
 const SOLO_WAITING_ROOM_TTL_MS = 10 * 60000;
 const MAX_BODY_BYTES = 10000;
@@ -54,7 +56,8 @@ const mimeTypes = {
 const securityHeaders = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
-  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
   "Strict-Transport-Security": "max-age=15552000; includeSubDomains"
 };
@@ -89,8 +92,9 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function getClientIp(req) {
-  return String(req.headers["cf-connecting-ip"] || req.headers["x-real-ip"] || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+function getRateKey(req) {
+  const ip = String(req.headers["cf-connecting-ip"] || req.headers["x-real-ip"] || req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+  return crypto.createHmac("sha256", rateKey).update(ip).digest("hex");
 }
 
 function consumeBucket(store, key, windowMs, max) {
@@ -107,7 +111,7 @@ function consumeBucket(store, key, windowMs, max) {
 
 function isRateLimited(req, pathname) {
   const rule = RATE_LIMIT_RULES[`${req.method} ${pathname}`] || { windowMs: RATE_LIMIT_WINDOW_MS, max: RATE_LIMIT_MAX };
-  return consumeBucket(rateBuckets, `${getClientIp(req)}:${req.method}:${pathname}`, rule.windowMs, rule.max);
+  return consumeBucket(rateBuckets, `${getRateKey(req)}:${req.method}:${pathname}`, rule.windowMs, rule.max);
 }
 
 function isOriginAllowed(req) {
@@ -130,10 +134,10 @@ function clampTries(value) {
   return Math.max(0, Math.min(5, Math.floor(tries)));
 }
 
-function countActiveRoomsForIp(ip) {
+function countActiveRoomsForIp(key) {
   let count = 0;
   for (const room of rooms.values()) {
-    if (room.ownerIp === ip) count += 1;
+    if (room.ownerRateKey === key) count += 1;
   }
   return count;
 }
@@ -182,7 +186,7 @@ function makeRoomCode() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   let code = "";
   for (let i = 0; i < 5; i += 1) {
-    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    code += alphabet[crypto.randomInt(alphabet.length)];
   }
   return rooms.has(code) ? makeRoomCode() : code;
 }
@@ -191,8 +195,19 @@ function makePlayerId() {
   return crypto.randomBytes(8).toString("hex");
 }
 
-function cleanClientId(clientId) {
-  return String(clientId || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+function browserSession(req, res) {
+  const session = req.headers.cookie?.match(/(?:^|;\s*)jamo_session=([a-f0-9]{48})(?:;|$)/)?.[1];
+  if (session || !res) return session;
+  const id = crypto.randomBytes(24).toString("hex");
+  const secure = req.socket.encrypted || req.headers["x-forwarded-proto"] === "https" || req.headers.origin?.startsWith("https://");
+  res.setHeader("Set-Cookie", "jamo_session="+id+"; HttpOnly; SameSite=Strict; Path=/"+(secure ? "; Secure" : ""));
+  return id;
+}
+
+function authenticatedPlayer(req, room, id) {
+  const player = requirePlayer(room, id);
+  if (player.clientId !== browserSession(req)) throw new Error("방 연결을 확인할 수 없어요. 다시 입장해 주세요.");
+  return player;
 }
 
 function cleanName(name) {
@@ -317,6 +332,11 @@ function removePlayer(room, playerId, options = {}) {
   const reason = options.reason || (kicked ? "강퇴당했습니다." : "방에서 나갔어요");
   const notice = options.notice || `${name}님이 ${kicked ? "강퇴당했습니다." : "나가셨습니다."}`;
   sendToPlayer(room, player.id, { type: kicked ? "kicked" : "left", reason });
+  for (const client of room.clients) {
+    if (client.playerId !== player.id) continue;
+    room.clients.delete(client);
+    client.end();
+  }
   room.players.delete(player.id);
   if (room.players.size === 0) {
     if (room.timer) clearTimeout(room.timer);
@@ -336,15 +356,20 @@ function removePlayer(room, playerId, options = {}) {
 function sweepIdlePlayers() {
   const now = Date.now();
   for (const room of [...rooms.values()]) {
+    const recent = room.chat.filter(message => now - message.at < CHAT_TTL_MS);
+    if (recent.length !== room.chat.length) {
+      room.chat = recent;
+      broadcastState(room);
+    }
     if (room.started || room.countdownUntil) continue;
     if (room.players.size === 1 && now - (room.createdAt || now) >= SOLO_WAITING_ROOM_TTL_MS) {
       closeRoom(room, "10분 동안 혼자 남아 있어 방이 자동으로 닫혔어요.");
       continue;
     }
     for (const player of [...room.players.values()]) {
-      if (!READY_IDLE_KICK_MS || player.id === room.hostId || player.ready) continue;
-      if (now - (player.lastActive || player.joinedAt || now) >= READY_IDLE_KICK_MS) {
-        removePlayer(room, player.id, { kicked: true, reason: "30초 동안 준비하지 않아 자동 강퇴됐어요" });
+      if (now - player.lastActive >= DISCONNECTED_TTL_MS &&
+          ![...room.clients].some(client => client.playerId === player.id)) {
+        removePlayer(room, player.id, { reason: "연결이 만료됐어요." });
       }
     }
   }
@@ -1122,7 +1147,7 @@ function roomQuestion(room) {
 
 async function handleApi(req, res, pathname) {
   try {
-    if (!isOriginAllowed(req)) {
+    if (!isOriginAllowed(req) || !req.headers["content-type"]?.startsWith("application/json")) {
       sendJson(res, 403, { error: "허용되지 않은 요청입니다" });
       return;
     }
@@ -1134,8 +1159,8 @@ async function handleApi(req, res, pathname) {
     }
 
     if (pathname === "/api/room") {
-      const ip = getClientIp(req);
-      const clientId = cleanClientId(body.clientId);
+      const ip = getRateKey(req);
+      const clientId = browserSession(req, res);
       const existingSession = findWaitingRoomByClientId(clientId);
       if (existingSession) {
         existingSession.player.name = cleanName(body.name);
@@ -1163,7 +1188,7 @@ async function handleApi(req, res, pathname) {
         clients: new Set(),
         started: false,
         answer: null,
-        ownerIp: ip,
+        ownerRateKey: ip,
         previousWord: "",
         gameMode: cleanGameMode(body.gameMode),
         wordLength: Number(body.wordLength) === 6 ? 6 : 5,
@@ -1187,7 +1212,7 @@ async function handleApi(req, res, pathname) {
     if (pathname === "/api/join") {
       const room = requireRoom(normalizeRoomCode(body.room));
       const name = cleanName(body.name);
-      const clientId = cleanClientId(body.clientId);
+      const clientId = browserSession(req, res);
       const sameClientPlayer = clientId
         ? [...room.players.values()].find((player) => player.clientId === clientId)
         : null;
@@ -1196,13 +1221,6 @@ async function handleApi(req, res, pathname) {
         sameClientPlayer.lastActive = Date.now();
         broadcastState(room);
         sendJson(res, 200, { room: room.code, playerId: sameClientPlayer.id, state: publicState(room), reused: true });
-        return;
-      }
-      const existingPlayer = room.players.get(String(body.playerId || ""));
-      if (existingPlayer && existingPlayer.name === name) {
-        if (clientId && !existingPlayer.clientId) existingPlayer.clientId = clientId;
-        existingPlayer.lastActive = Date.now();
-        sendJson(res, 200, { room: room.code, playerId: existingPlayer.id, state: publicState(room) });
         return;
       }
       const duplicateName = [...room.players.values()].some((player) => player.name === name);
@@ -1218,6 +1236,8 @@ async function handleApi(req, res, pathname) {
       return;
     }
 
+    // Every remaining operation acts on a participant. IDs in the scoreboard are public.
+    authenticatedPlayer(req, requireRoom(body.room), body.playerId);
     if (pathname === "/api/ready") {
       const room = requireRoom(body.room);
       const player = requirePlayer(room, body.playerId);
@@ -1460,12 +1480,12 @@ async function handleApi(req, res, pathname) {
 function handleEvents(req, res, url) {
   try {
     const room = requireRoom(url.searchParams.get("room"));
-    const player = requirePlayer(room, url.searchParams.get("player"));
+    const player = authenticatedPlayer(req, room, url.searchParams.get("player"));
     player.lastActive = Date.now();
     res.writeHead(200, {
       ...securityHeaders,
       "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "Cache-Control": "no-store, no-transform",
       "X-Accel-Buffering": "no",
       Connection: "keep-alive"
     });
@@ -1475,17 +1495,21 @@ function handleEvents(req, res, url) {
     const keepalive = setInterval(() => {
       res.write(`: keepalive ${Date.now()}\n\n`);
     }, SSE_KEEPALIVE_MS);
-    req.on("close", () => {
+    res.on("close", () => {
       clearInterval(keepalive);
       room.clients.delete(res);
+      player.lastActive = Date.now();
     });
   } catch (error) {
     sendJson(res, 400, { error: error.message });
   }
 }
 
+const publicFiles = new Set(["index.html", "word-chain.js", "word-chain-lexicon.js", "privacy.js",
+  "robots.txt", "sitemap.xml", "personality.html", "spark.html", "taekyung.html", "daily-report.html"]);
 function serveFile(req, res, pathname) {
-  const safePath = pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1));
+  const safePath = pathname === "/" ? "index.html" : pathname.slice(1);
+  if (!publicFiles.has(safePath)) return res.writeHead(404, securityHeaders).end("Not found");
   const filePath = path.resolve(root, safePath);
   const relative = path.relative(root, filePath);
   if (relative.startsWith("..") || path.isAbsolute(relative) || relative.startsWith(".git") || path.basename(filePath).startsWith(".")) {
@@ -1505,7 +1529,7 @@ function serveFile(req, res, pathname) {
       return;
     }
     const ext = path.extname(filePath);
-    const cacheControl = ext === ".html" || ["word-chain.js", "word-chain-lexicon.js"].includes(relative)
+    const cacheControl = ext === ".html" || ext === ".js"
       ? "no-cache" : "public, max-age=3600";
     res.writeHead(200, { ...securityHeaders, "Content-Type": mimeTypes[ext] || "application/octet-stream", "Cache-Control": cacheControl });
     res.end(content);
@@ -1513,7 +1537,9 @@ function serveFile(req, res, pathname) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  let url;
+  try { url = new URL(req.url, "http://localhost"); }
+  catch { return res.writeHead(400, securityHeaders).end(); }
   if (req.method === "GET" && url.pathname === "/api/chain-definition") {
     if (isRateLimited(req, url.pathname)) {
       sendJson(res, 429, { error: "요청이 너무 많습니다. 잠시 후 다시 시도하세요." });
@@ -1539,6 +1565,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.method === "GET" && url.pathname === "/events") {
+    if (!isOriginAllowed(req)) return sendJson(res, 403, {error:"허용되지 않은 요청입니다"});
     if (isRateLimited(req, url.pathname)) {
       sendJson(res, 429, { error: "Too many requests" });
       return;
@@ -1554,9 +1581,12 @@ const server = http.createServer((req, res) => {
   res.end("Method not allowed");
 });
 
-const port = Number(process.env.PORT) || 3000;
-setInterval(sweepIdlePlayers, 5000);
-setInterval(sweepBuckets, 60000);
-server.listen(port, () => {
-  console.log(`단어배틀 서버: http://localhost:${port}`);
-});
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 3000;
+  setInterval(sweepIdlePlayers, 5000);
+  setInterval(sweepBuckets, 60000);
+  server.listen(port, () => {
+    console.log(`단어배틀 서버: http://localhost:${port}`);
+  });
+}
+module.exports = server;
